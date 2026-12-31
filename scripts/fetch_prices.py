@@ -83,6 +83,9 @@ class Bina:
                 out.append({"name": name, "kind": m.group(1), "chain": m.group(2),
                             "store": m.group(3), "ts": m.group(4)})
         log(f"[bina] {len(out)} files listed")
+        if not out:
+            log(f"[bina] DEBUG status={r.status_code} ct={r.headers.get('content-type')} rows={len(rows) if isinstance(rows, list) else type(rows).__name__}")
+            log("[bina] DEBUG body:", r.text[:800])
         return out
 
     def download(self, name: str) -> bytes:
@@ -124,7 +127,9 @@ class Cerberus:
                         data={"r": "", "username": self.username, "password": self.password,
                               "Submit": "Sign in", "csrftoken": token})
         r.raise_for_status()
+        log(f"[cerberus] DEBUG login post status={r.status_code} url={r.url}")
         page = self.s.get(self.base + "/file", timeout=TIMEOUT)
+        log(f"[cerberus] DEBUG /file status={page.status_code} len={len(page.text)} login_page={'Client Login' in page.text}")
         if "Client Login" in page.text and "logout" not in page.text.lower():
             raise RuntimeError("Cerberus login did not stick")
         self.csrf = self._csrf(page.text)
@@ -135,7 +140,11 @@ class Cerberus:
                         data={"iDisplayLength": 100000, "iDisplayStart": 0, "sSearch": "",
                               "csrftoken": self.csrf})
         r.raise_for_status()
-        rows = r.json().get("aaData", [])
+        try:
+            rows = r.json().get("aaData", [])
+        except ValueError:
+            log(f"[cerberus] DEBUG dir not JSON status={r.status_code}:", r.text[:800])
+            rows = []
         out = []
         for row in rows:
             name = row.get("fname") or row.get("name") or ""
@@ -144,6 +153,9 @@ class Cerberus:
                 out.append({"name": name, "kind": m.group(1), "chain": m.group(2),
                             "store": m.group(3), "ts": m.group(4)})
         log(f"[cerberus:{self.username}] {len(out)} files listed")
+        if not out:
+            log(f"[cerberus] DEBUG status={r.status_code} ct={r.headers.get('content-type')} rows={len(rows)}")
+            log("[cerberus] DEBUG body:", r.text[:800])
         return out
 
     def download(self, name: str) -> bytes:
