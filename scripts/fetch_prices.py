@@ -78,18 +78,19 @@ class Bina:
         self.store_names: dict[str, str] = {}
 
     def read_store_select(self):
-        """The main page carries a <select> with every branch; the JSON list is capped at 1000 files."""
-        html = self.s.get(self.base + "Main.aspx", timeout=TIMEOUT).text
-        selects = re.findall(r'<select[^>]*(?:id|name)="([^"]*)"[^>]*>(.*?)</select>', html, re.S | re.I)
-        log("[bina] DEBUG selects on Main.aspx:", [sid for sid, _ in selects])
-        for sid, body in selects:
-            if "store" not in sid.lower() and "snif" not in sid.lower():
-                continue
-            for val, name in re.findall(r'<option[^>]*value="([^"]*)"[^>]*>(.*?)</option>', body, re.S | re.I):
-                val = val.strip(); name = re.sub(r"\s+", " ", re.sub(r"^\d+\s*", "", name)).strip()
-                if val.isdigit() and name:
-                    self.store_names.setdefault(val.zfill(3), name)
-        log(f"[bina] {len(self.store_names)} branches from the page select")
+        """Select_Store.aspx returns every branch as JSON [{"Kod": "23", "Nm": "23 name"}]; the file list is capped at 1000."""
+        self.s.get(self.base + "Main.aspx", timeout=TIMEOUT)
+        r = self.s.get(self.base + "Select_Store.aspx", params={"_": int(time.time() * 1000)},
+                       headers={"Referer": self.base + "Main.aspx"}, timeout=TIMEOUT)
+        try:
+            for row in r.json():
+                kod = str(row.get("Kod") or "").strip()
+                name = re.sub(r"^\d+\s*", "", (row.get("Nm") or "").strip())
+                if kod.isdigit() and int(kod) > 0 and name:
+                    self.store_names.setdefault(kod.zfill(3), name)
+        except ValueError:
+            log("[bina] Select_Store.aspx did not return JSON:", r.text[:200])
+        log(f"[bina] {len(self.store_names)} branches from Select_Store.aspx")
 
     def list_files(self, store: str = "") -> list[dict]:
         if not self.store_names:
@@ -252,6 +253,10 @@ def main() -> int:
             sf = newest(files, "Stores")
             if sf:
                 stores_out[key] = {"label": label, "stores": parse_stores(portal.download(sf["name"]))}
+                known = {st["id"] for st in stores_out[key]["stores"]}
+                for sid, sname in getattr(portal, "store_names", {}).items():
+                    if sid not in known:
+                        stores_out[key]["stores"].append({"id": sid, "name": sname, "address": "", "city": ""})
                 log(f"[{key}] {len(stores_out[key]['stores'])} branches")
             else:
                 names = getattr(portal, "store_names", {})
