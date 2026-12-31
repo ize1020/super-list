@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""Download price-transparency files for the configured branches and build data/prices.json.
+
+Two portal families are supported:
+  * Bina (binaprojects.com)    - Super Sapir   (Main.aspx / MainIO_Hok.aspx / Download.aspx)
+  * Cerberus (publishedprices) - Rami Levy     (login RamiLevi, /file/json/dir, /file/d/<name>)
+
+Run with no configured store ids -> only data/stores.json is written (pick branches from it).
+"""
+from __future__ import annotations
+
+import gzip
+import json
+import re
+import sys
+import time
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from pathlib import Path
+
+import requests
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA = ROOT / "data"
+CONFIG = json.loads((ROOT / "branches.json").read_text(encoding="utf-8"))
+UA = "super-list/1.0 (personal household shopping list)"
+TIMEOUT = 120
+
+FILE_RE = re.compile(r"(PriceFull|Price|PromoFull|Promo|Stores)(\d{13})-(\d{3})-(\d{12})", re.I)
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def open_payload(raw: bytes) -> bytes:
+    if raw[:2] == b"\x1f\x8b":
+        return gzip.decompress(raw)
+    return raw
+
+
+def parse_xml(raw: bytes) -> ET.Element:
+    body = open_payload(raw)
+    for enc in ("utf-8-sig", "utf-16", "cp1255"):
+        try:
+            text = body.decode(enc)
+            text = re.sub(r"^<\?xml[^>]*\?>", "", text.strip())
+            return ET.fromstring(text)
+        except (UnicodeDecodeError, ET.ParseError):
+            continue
+    raise ValueError("could not parse XML payload")
+
+
+def find_text(el: ET.Element, *names: str) -> str:
+    wanted = {n.lower() for n in names}
+    for child in el:
+        if child.tag.lower() in wanted:
+            return (child.text or "").strip()
+    return ""
+
+
+# ---------------------------------------------------------------- Bina
+class Bina:
+    def __init__(self, subdomain: str):
+        self.base = f"https://{subdomain}.binaprojects.com/"
+        self.s = requests.Session()
+        self.s.headers["User-Agent"] = UA
+
+    def list_files(self) -> list[dict]:
+        self.s.get(self.base + "Main.aspx", timeout=TIMEOUT)
+        r = self.s.get(self.base + "MainIO_Hok.aspx", params={"_": int(time.time() * 1000)},
+                       headers={"Referer": self.base + "Main.aspx"}, timeout=TIMEOUT)
+        r.raise_for_status()
+        try:
+            rows = r.json()
+        except ValueError:
+            raise RuntimeError(f"Bina list is not JSON (status {r.status_code}): {r.text[:300]}")
+        out = []
+        for row in rows:
+            name = row.get("FileNm") or row.get("FileName") or ""
+            m = FILE_RE.search(name)
+            if m:
+                out.append({"name": name, "kind": m.group(1), "chain": m.group(2),
+                            "store": m.group(3), "ts": m.group(4)})
+        log(f"[bina] {len(out)} files listed")
+        return out
+
+    def download(self, name: str) -> bytes:
+        r = self.s.get(self.base + "Download.aspx", params={"FileNm": name},
+                       headers={"Referer": self.base + "Main.aspx"}, timeout=TIMEOUT)
+        r.raise_for_status()
+        try:
+            spath = r.json()[0]["SPath"]
+        except (ValueError, KeyError, IndexError):
+            # some Bina portals stream the file directly
+            if r.content[:2] == b"\x1f\x8b" or r.content.lstrip()[:1] == b"<":
+                return r.content
+            raise RuntimeError(f"Bina download answer not understood: {r.text[:300]}")
+        f = self.s.get(spath, timeout=TIMEOUT)
+        f.raise_for_status()
+        return f.content
+
+
+# ---------------------------------------------------------------- Cerberus
+class Cerberus:
+    def __init__(self, username: str, password: str = ""):
+        self.base = "https://url.publishedprices.co.il"
+        self.s = requests.Session()
+        self.s.headers["User-Agent"] = UA
+        self.username, self.password = username, password
+        self.csrf = ""
+
+    def _csrf(self, html: str) -> str:
+        m = re.search(r'name="csrftoken"\s+(?:content|value)="([^"]+)"', html) or \
+            re.search(r'(?:content|value)="([^"]+)"\s+name="csrftoken"', html)
+        if not m:
+            raise RuntimeError("csrftoken not found on Cerberus page")
+        return m.group(1)
+
+    def login(self):
+        r = self.s.get(self.base + "/login", timeout=TIMEOUT)
+        token = self._csrf(r.text)
+        r = self.s.post(self.base + "/login/user", timeout=TIMEOUT,
+                        data={"r": "", "username": self.username, "password": self.password,
+                              "Submit": "Sign in", "csrftoken": token})
+        r.raise_for_status()
+        page = self.s.get(self.base + "/file", timeout=TIMEOUT)
+        if "Client Login" in page.text and "logout" not in page.text.lower():
+            raise RuntimeError("Cerberus login did not stick")
+        self.csrf = self._csrf(page.text)
+
+    def list_files(self) -> list[dict]:
+        self.login()
+        r = self.s.post(self.base + "/file/json/dir", timeout=TIMEOUT,
+                        data={"iDisplayLength": 100000, "iDisplayStart": 0, "sSearch": "",
+                              "csrftoken": self.csrf})
+        r.raise_for_status()
+        rows = r.json().get("aaData", [])
+        out = []
+        for row in rows:
+            name = row.get("fname") or row.get("name") or ""
+            m = FILE_RE.search(name)
+            if m:
+                out.append({"name": name, "kind": m.group(1), "chain": m.group(2),
+                            "store": m.group(3), "ts": m.group(4)})
+        log(f"[cerberus:{self.username}] {len(out)} files listed")
+        return out
+
+    def download(self, name: str) -> bytes:
+        r = self.s.get(f"{self.base}/file/d/{name}", timeout=TIMEOUT)
+        r.raise_for_status()
+        return r.content
+
+
+# ---------------------------------------------------------------- parsing
+def parse_stores(raw: bytes) -> list[dict]:
+    root = parse_xml(raw)
+    stores = []
+    for el in root.iter():
+        if el.tag.lower() in ("store", "branch"):
+            sid = find_text(el, "StoreId", "StoreID", "BranchId")
+            if not sid:
+                continue
+            stores.append({"id": sid.zfill(3), "name": find_text(el, "StoreName", "BranchName"),
+                           "address": find_text(el, "Address"), "city": find_text(el, "City")})
+    return stores
+
+
+def parse_prices(raw: bytes) -> dict[str, dict]:
+    root = parse_xml(raw)
+    items = {}
+    for el in root.iter():
+        if el.tag.lower() != "item":
+            continue
+        code = find_text(el, "ItemCode")
+        if not code:
+            continue
+        try:
+            price = float(find_text(el, "ItemPrice") or "0")
+        except ValueError:
+            continue
+        items[code] = {
+            "n": find_text(el, "ItemName"),
+            "m": find_text(el, "ManufacturerName"),
+            "q": find_text(el, "Quantity"),
+            "u": find_text(el, "UnitQty"),
+            "w": find_text(el, "bIsWeighted") == "1",
+            "p": price,
+        }
+    return items
+
+
+def newest(files: list[dict], kind: str, store: str | None = None) -> dict | None:
+    cands = [f for f in files if f["kind"].lower() == kind.lower() and (store is None or f["store"] == store)]
+    return max(cands, key=lambda f: f["ts"]) if cands else None
+
+
+# ---------------------------------------------------------------- main
+def main() -> int:
+    DATA.mkdir(exist_ok=True)
+    stores_out, prices_by_chain, meta = {}, {}, {}
+    failures = []
+
+    for key, cfg in CONFIG["chains"].items():
+        label = cfg["label"]
+        try:
+            portal = Bina(cfg["subdomain"]) if cfg["portal"] == "bina" else Cerberus(cfg["username"], cfg.get("password", ""))
+            files = portal.list_files()
+            sf = newest(files, "Stores")
+            if sf:
+                stores_out[key] = {"label": label, "stores": parse_stores(portal.download(sf["name"]))}
+                log(f"[{key}] {len(stores_out[key]['stores'])} branches")
+            else:
+                ids = sorted({f["store"] for f in files if f["kind"].lower() == "pricefull"})
+                stores_out[key] = {"label": label, "stores": [{"id": i, "name": f"סניף {i}", "address": "", "city": ""} for i in ids]}
+                log(f"[{key}] no Stores file, {len(ids)} branch ids from PriceFull names")
+
+            store_id = cfg.get("store_id", "")
+            store_id = store_id.zfill(3) if store_id else ""
+            if not store_id:
+                log(f"[{key}] store_id not configured - skipping prices")
+                continue
+            pf = newest(files, "PriceFull", store_id)
+            if not pf:
+                raise RuntimeError(f"no PriceFull file for store {store_id}")
+            items = parse_prices(portal.download(pf["name"]))
+            for inc in sorted((f for f in files if f["kind"].lower() == "price" and f["store"] == store_id and f["ts"] > pf["ts"]),
+                              key=lambda f: f["ts"]):
+                try:
+                    items.update(parse_prices(portal.download(inc["name"])))
+                except Exception as e:  # noqa: BLE001
+                    log(f"[{key}] incremental {inc['name']} skipped: {e}")
+            prices_by_chain[key] = items
+            sname = next((s["name"] for s in stores_out[key]["stores"] if s["id"] == store_id), store_id)
+            meta[key] = {"label": label, "store_id": store_id, "store_name": sname, "file_ts": pf["ts"], "items": len(items)}
+            log(f"[{key}] {len(items)} items from {pf['name']}")
+        except Exception as e:  # noqa: BLE001
+            failures.append(f"{key}: {e}")
+            log(f"[{key}] FAILED: {e}")
+
+    (DATA / "stores.json").write_text(json.dumps(stores_out, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    if prices_by_chain:
+        merged: dict[str, dict] = {}
+        for key, items in prices_by_chain.items():
+            for code, it in items.items():
+                row = merged.setdefault(code, {"c": code, "n": it["n"], "m": it["m"], "q": it["q"], "u": it["u"], "w": it["w"], "p": {}})
+                if not row["n"] and it["n"]:
+                    row["n"] = it["n"]
+                row["p"][key] = it["p"]
+        out = {
+            "updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "chains": meta,
+            "items": sorted(merged.values(), key=lambda r: r["n"]),
+        }
+        (DATA / "prices.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        log(f"prices.json: {len(merged)} distinct barcodes")
+
+    if failures:
+        log("FAILURES:", *failures, sep="\n  ")
+        return 0 if stores_out else 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

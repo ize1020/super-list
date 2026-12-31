@@ -1,0 +1,18 @@
+{
+  "_comment": "store_id = the 3-digit branch number from data/stores.json. Leave empty on the first run to get the branch list.",
+  "chains": {
+    "sapir": {
+      "label": "סופר ספיר",
+      "portal": "bina",
+      "subdomain": "supersapir",
+      "store_id": ""
+    },
+    "ramilevy": {
+      "label": "רמי לוי",
+      "portal": "cerberus",
+      "username": "RamiLevi",
+      "password": "",
+      "store_id": ""
+    }
+  }
+}

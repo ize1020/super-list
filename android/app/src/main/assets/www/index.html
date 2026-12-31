@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>רשימת קניות</title>
+<style>
+  :root { --bg:#F6F7F4; --card:#fff; --ink:#1C2321; --muted:#6B7280; --brand:#0F766E;
+          --sapir:#2563EB; --rami:#DC2626; --line:#E5E7EB; --ok:#059669; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif; }
+  header { position:sticky; top:0; z-index:5; background:var(--brand); color:#fff; padding:14px 16px 10px; box-shadow:0 2px 8px rgba(0,0,0,.15); }
+  header h1 { margin:0; font-size:20px; display:flex; justify-content:space-between; align-items:center; }
+  header button { background:rgba(255,255,255,.18); color:#fff; border:0; border-radius:10px; padding:6px 10px; font-size:14px; }
+  .totals { display:flex; gap:8px; margin-top:10px; }
+  .tot { flex:1; background:rgba(255,255,255,.14); border-radius:12px; padding:8px 10px; }
+  .tot small { display:block; opacity:.85; font-size:12px; }
+  .tot b { font-size:18px; }
+  .tot.best { outline:2px solid #FDE68A; }
+  .status { font-size:12px; opacity:.85; margin-top:6px; min-height:14px; }
+  main { padding:12px 12px 120px; }
+  .card { background:var(--card); border-radius:14px; box-shadow:0 1px 3px rgba(0,0,0,.06); margin-bottom:10px; overflow:hidden; }
+  .item { display:flex; align-items:center; gap:10px; padding:12px 12px; border-bottom:1px solid var(--line); }
+  .item:last-child { border-bottom:0; }
+  .chk { width:26px; height:26px; border-radius:8px; border:2px solid var(--brand); flex:none; display:grid; place-items:center; color:#fff; font-size:16px; }
+  .item.done .chk { background:var(--ok); border-color:var(--ok); }
+  .item.done .name { text-decoration:line-through; color:var(--muted); }
+  .body { flex:1; min-width:0; }
+  .name { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .prices { font-size:13px; color:var(--muted); display:flex; gap:10px; margin-top:2px; }
+  .prices .sapir { color:var(--sapir); } .prices .rami { color:var(--rami); }
+  .prices .cheap { font-weight:700; }
+  .qty { font-size:13px; color:var(--muted); font-weight:400; }
+  .del { border:0; background:transparent; color:#9CA3AF; font-size:20px; padding:4px 6px; }
+  .sect { font-size:13px; color:var(--muted); margin:14px 4px 6px; }
+  .empty { text-align:center; color:var(--muted); padding:40px 20px; }
+  .addbar { position:fixed; bottom:0; right:0; left:0; background:#fff; border-top:1px solid var(--line); padding:10px 12px calc(10px + env(safe-area-inset-bottom)); z-index:6; }
+  .addrow { display:flex; gap:8px; }
+  .addrow input { flex:1; font:inherit; font-size:17px; padding:12px 14px; border:1.5px solid var(--line); border-radius:12px; outline:0; }
+  .addrow input:focus { border-color:var(--brand); }
+  .addrow button { background:var(--brand); color:#fff; border:0; border-radius:12px; padding:0 18px; font-size:17px; font-weight:700; }
+  .sugg { position:absolute; bottom:100%; right:12px; left:12px; background:#fff; border-radius:14px 14px 0 0; box-shadow:0 -4px 16px rgba(0,0,0,.12); max-height:50vh; overflow:auto; display:none; }
+  .sugg div.s { padding:10px 14px; border-bottom:1px solid var(--line); }
+  .sugg .n { font-weight:600; font-size:15px; }
+  .sugg .p { font-size:13px; color:var(--muted); display:flex; gap:12px; }
+  #setup { position:fixed; inset:0; background:var(--bg); z-index:20; padding:24px 20px; overflow:auto; }
+  #setup h2 { color:var(--brand); margin:0 0 6px; }
+  #setup p { color:var(--muted); font-size:14px; margin:0 0 16px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:14px 0 4px; }
+  #setup input { width:100%; font:inherit; padding:12px; border:1.5px solid var(--line); border-radius:12px; background:#fff; }
+  .btn { width:100%; margin-top:18px; background:var(--brand); color:#fff; border:0; border-radius:12px; padding:14px; font-size:17px; font-weight:700; }
+  .btn.ghost { background:transparent; color:var(--brand); border:1.5px solid var(--brand); margin-top:10px; }
+  .row2 { display:flex; gap:8px; } .row2 input { flex:1; } .row2 button { border:0; background:#E5E7EB; border-radius:12px; padding:0 14px; font-size:14px; }
+  .err { color:#B91C1C; font-size:13px; margin-top:10px; min-height:16px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1><span>🛒 רשימת קניות</span><button id="btnSettings">⚙️ הגדרות</button></h1>
+  <div class="totals">
+    <div class="tot" id="totSapir"><small>סופר ספיר</small><b>–</b></div>
+    <div class="tot" id="totRami"><small>רמי לוי</small><b>–</b></div>
+  </div>
+  <div class="status" id="status"></div>
+</header>
+
+<main>
+  <div id="list"></div>
+  <div class="sect" id="doneHead" style="display:none">נקנה ✓ <button id="btnClear" style="margin-inline-start:10px;border:0;background:#E5E7EB;border-radius:8px;padding:3px 10px;font-size:12px">נקה את הסל</button></div>
+  <div id="doneList"></div>
+</main>
+
+<div class="addbar">
+  <div class="sugg" id="sugg"></div>
+  <form class="addrow" id="addForm" autocomplete="off">
+    <input id="addInput" placeholder="מה חסר בבית? (חלב, לחם, ...)" enterkeyhint="done">
+    <button type="submit">הוסף</button>
+  </form>
+</div>
+
+<div id="setup" style="display:none">
+  <h2>חיבור הבית</h2>
+  <p>שני הטלפונים מזינים את אותה כתובת Firebase ואת אותו קוד בית, ומאותו רגע הרשימה משותפת.</p>
+  <label>כתובת Firebase Realtime Database</label>
+  <input id="sDb" placeholder="https://xxxx-default-rtdb.europe-west1.firebasedatabase.app" inputmode="url" dir="ltr">
+  <label>קוד בית (אותו קוד אצל שניכם)</label>
+  <div class="row2"><input id="sCode" placeholder="לפחות 20 תווים" dir="ltr"><button type="button" id="btnGen">צור חדש</button></div>
+  <label>כתובת קובץ המחירים (prices.json)</label>
+  <input id="sPrices" inputmode="url" dir="ltr">
+  <label>השם שלך (יוצג ליד פריטים שהוספת)</label>
+  <input id="sName" placeholder="איציק">
+  <div class="err" id="sErr"></div>
+  <button class="btn" id="btnSave">שמור והתחבר</button>
+  <button class="btn ghost" id="btnCancel" style="display:none">ביטול</button>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+<script>
+// ---- settings -----------------------------------------------------------
+const DEFAULT_PRICES_URL = "__PRICES_URL__";
+const S = {
+  get()  { try { return JSON.parse(localStorage.getItem("settings") || "null"); } catch (e) { return null; } },
+  set(v) { localStorage.setItem("settings", JSON.stringify(v)); },
+};
+const $ = id => document.getElementById(id);
+const fmt = n => (Math.round(n * 100) / 100).toFixed(2) + " ₪";
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const genCode = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => "abcdefghjkmnpqrstuvwxyz23456789"[b % 31]).join("");
+
+let settings = S.get();
+let db = null, ref = null, items = {}, prices = null, byCode = new Map();
+
+function showSetup(cancelable) {
+  const s = settings || {};
+  $("sDb").value = s.db || ""; $("sCode").value = s.code || genCode();
+  $("sPrices").value = s.prices || DEFAULT_PRICES_URL; $("sName").value = s.name || "";
+  $("btnCancel").style.display = cancelable ? "" : "none"; $("sErr").textContent = "";
+  $("setup").style.display = "";
+}
+$("btnGen").onclick = () => { $("sCode").value = genCode(); };
+$("btnCancel").onclick = () => { $("setup").style.display = "none"; };
+$("btnSettings").onclick = () => showSetup(!!settings);
+$("btnSave").onclick = () => {
+  const v = { db: $("sDb").value.trim().replace(/\/$/, ""), code: $("sCode").value.trim(),
+              prices: $("sPrices").value.trim(), name: $("sName").value.trim() || "אני" };
+  if (!/^https:\/\/.+(firebasedatabase\.app|firebaseio\.com)$/.test(v.db)) { $("sErr").textContent = "כתובת Firebase לא תקינה"; return; }
+  if (v.code.length < 20) { $("sErr").textContent = "קוד הבית צריך להיות באורך 20 תווים לפחות"; return; }
+  S.set(v); settings = v; $("setup").style.display = "none"; location.reload();
+};
+
+// ---- firebase -----------------------------------------------------------
+function connect() {
+  firebase.initializeApp({ databaseURL: settings.db });
+  db = firebase.database();
+  ref = db.ref("households/" + settings.code + "/items");
+  ref.on("value", snap => { items = snap.val() || {}; localStorage.setItem("items", JSON.stringify(items)); render(); },
+         err => setStatus("שגיאת סנכרון: " + err.message));
+  db.ref(".info/connected").on("value", s => { if (!s.val()) setStatus("לא מחובר - מציג עותק מקומי"); else if ($("status").textContent.startsWith("לא מחובר")) setStatus(""); });
+}
+function setStatus(t) { $("status").textContent = t; }
+
+// ---- prices -------------------------------------------------------------
+async function loadPrices() {
+  if (!settings.prices || settings.prices.indexOf("__") === 0) return;
+  try {
+    const cached = localStorage.getItem("prices");
+    if (cached) applyPrices(JSON.parse(cached));
+    const r = await fetch(settings.prices, { cache: "no-cache" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const txt = await r.text();
+    applyPrices(JSON.parse(txt));
+    try { localStorage.setItem("prices", txt); } catch (e) { /* too big for localStorage: memory only */ }
+  } catch (e) { if (!prices) setStatus("מחירים לא נטענו: " + e.message); }
+}
+function applyPrices(p) {
+  prices = p; byCode = new Map(p.items.map(it => [it.c, it]));
+  const d = new Date(p.updated);
+  if (!$("status").textContent) setStatus("מחירים מעודכנים ל-" + d.toLocaleDateString("he-IL") + " · " +
+    Object.values(p.chains).map(c => c.label + ": " + c.store_name).join(" · "));
+  render();
+}
+function search(q) {
+  if (!prices || q.length < 2) return [];
+  const ql = q.toLowerCase(); const out = [];
+  for (const it of prices.items) {
+    if (it.n && it.n.toLowerCase().includes(ql)) { out.push(it); if (out.length >= 60) break; }
+  }
+  return out.sort((a, b) => Object.keys(b.p).length - Object.keys(a.p).length || a.n.length - b.n.length).slice(0, 8);
+}
+
+// ---- list ---------------------------------------------------------------
+function priceHtml(code) {
+  const it = code && byCode.get(code); if (!it) return "";
+  const s = it.p.sapir, r = it.p.ramilevy;
+  const cheap = s != null && r != null ? (s < r ? "s" : r < s ? "r" : "") : "";
+  return '<div class="prices">' +
+    (s != null ? '<span class="sapir' + (cheap === "s" ? " cheap" : "") + '">ספיר ' + fmt(s) + "</span>" : "") +
+    (r != null ? '<span class="rami' + (cheap === "r" ? " cheap" : "") + '">רמי לוי ' + fmt(r) + "</span>" : "") +
+    (it.w ? "<span>(במשקל)</span>" : "") + "</div>";
+}
+function render() {
+  const arr = Object.entries(items).map(([id, v]) => Object.assign({ id }, v)).sort((a, b) => (a.ts || 0) - (b.ts || 0));
+  const open = arr.filter(i => !i.done), done = arr.filter(i => i.done);
+  const row = i => '<div class="item' + (i.done ? " done" : "") + '" data-id="' + i.id + '">' +
+    '<div class="chk">' + (i.done ? "✓" : "") + "</div>" +
+    '<div class="body"><div class="name">' + esc(i.name) + (i.qty > 1 ? ' <span class="qty">×' + i.qty + "</span>" : "") +
+    (i.by ? ' <span class="qty">· ' + esc(i.by) + "</span>" : "") + "</div>" + priceHtml(i.code) + "</div>" +
+    '<button class="del" data-del="' + i.id + '">✕</button></div>';
+  $("list").innerHTML = open.length ? '<div class="card">' + open.map(row).join("") + "</div>"
+                                    : '<div class="empty">הרשימה ריקה. הוסיפו משהו למטה 👇</div>';
+  $("doneList").innerHTML = done.length ? '<div class="card">' + done.map(row).join("") + "</div>" : "";
+  $("doneHead").style.display = done.length ? "" : "none";
+  let ts = 0, tr = 0, ns = 0, nr = 0;
+  for (const i of open) {
+    const it = i.code && byCode.get(i.code); if (!it) continue;
+    const q = i.qty || 1;
+    if (it.p.sapir != null) { ts += it.p.sapir * q; ns++; }
+    if (it.p.ramilevy != null) { tr += it.p.ramilevy * q; nr++; }
+  }
+  const tot = (el, label, sum, n) => { el.querySelector("b").textContent = n ? fmt(sum) : "–"; el.querySelector("small").textContent = label + (n ? " · " + n + " פריטים" : ""); };
+  tot($("totSapir"), "סופר ספיר", ts, ns); tot($("totRami"), "רמי לוי", tr, nr);
+  $("totSapir").classList.toggle("best", !!(ns && nr && ts < tr)); $("totRami").classList.toggle("best", !!(ns && nr && tr < ts));
+}
+document.addEventListener("click", e => {
+  const del = e.target.closest("[data-del]"); if (del) { ref.child(del.dataset.del).remove(); return; }
+  const it = e.target.closest(".item"); if (it) { const v = items[it.dataset.id]; ref.child(it.dataset.id).update({ done: !v.done, doneTs: Date.now() }); }
+});
+$("btnClear").onclick = () => { for (const [id, v] of Object.entries(items)) if (v.done) ref.child(id).remove(); };
+
+function addItem(name, code) {
+  name = name.trim(); if (!name || !ref) return;
+  const existing = Object.entries(items).find(([, v]) => (code && v.code === code) || v.name === name);
+  if (existing) ref.child(existing[0]).update({ qty: (existing[1].qty || 1) + 1, done: false });
+  else ref.push({ name, code: code || null, qty: 1, done: false, by: settings.name, ts: Date.now() });
+  $("addInput").value = ""; $("sugg").style.display = "none";
+}
+$("addForm").onsubmit = e => { e.preventDefault(); addItem($("addInput").value, null); };
+$("addInput").oninput = () => {
+  const res = search($("addInput").value.trim());
+  $("sugg").innerHTML = res.map(it => '<div class="s" data-code="' + it.c + '"><div class="n">' + esc(it.n) + (it.m ? ' <small style="color:#9CA3AF">' + esc(it.m) + "</small>" : "") + "</div>" +
+    '<div class="p">' + (it.p.sapir != null ? '<span class="sapir">ספיר ' + fmt(it.p.sapir) + "</span>" : "") +
+    (it.p.ramilevy != null ? '<span class="rami">רמי לוי ' + fmt(it.p.ramilevy) + "</span>" : "") + "</div></div>").join("");
+  $("sugg").style.display = res.length ? "block" : "none";
+};
+$("sugg").onclick = e => { const d = e.target.closest("[data-code]"); if (d) addItem(byCode.get(d.dataset.code).n, d.dataset.code); };
+document.addEventListener("click", e => { if (!e.target.closest(".addbar")) $("sugg").style.display = "none"; });
+
+// ---- boot ---------------------------------------------------------------
+if (!settings) showSetup(false);
+else {
+  try { items = JSON.parse(localStorage.getItem("items") || "{}"); } catch (e) { items = {}; }
+  render(); connect(); loadPrices();
+}
+</script>
+</body>
+</html>
