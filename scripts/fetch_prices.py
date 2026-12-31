@@ -26,7 +26,17 @@ CONFIG = json.loads((ROOT / "branches.json").read_text(encoding="utf-8"))
 UA = "super-list/1.0 (personal household shopping list)"
 TIMEOUT = 120
 
-FILE_RE = re.compile(r"(PriceFull|Price|PromoFull|Promo|Stores)(\d{13})-(\d{3})-(\d{12})", re.I)
+# <Kind><chain 13 digits>-<sub 3>-<store 3>-<YYYYMMDD>-<HHMMSS>   (Bina, Cerberus)
+# <Kind><chain 13 digits>-<store 3>-<YYYYMMDDHHMM>                    (older portals)
+FILE_RE = re.compile(r"(PriceFull|Price|PromoFull|Promo|Stores)(\d{13})-(\d{3})(?:-(\d{3}))?-(\d{8})-?(\d{4,6})", re.I)
+
+
+def parse_name(name: str) -> dict | None:
+    m = FILE_RE.search(name)
+    if not m:
+        return None
+    kind, chain, a, b, day, hm = m.groups()
+    return {"name": name, "kind": kind, "chain": chain, "store": b or a, "ts": day + hm.ljust(6, "0")}
 
 
 def log(*a):
@@ -65,10 +75,14 @@ class Bina:
         self.base = f"https://{subdomain}.binaprojects.com/"
         self.s = requests.Session()
         self.s.headers["User-Agent"] = UA
+        self.store_names: dict[str, str] = {}
 
-    def list_files(self) -> list[dict]:
+    def list_files(self, store: str = "") -> list[dict]:
         self.s.get(self.base + "Main.aspx", timeout=TIMEOUT)
-        r = self.s.get(self.base + "MainIO_Hok.aspx", params={"_": int(time.time() * 1000)},
+        params = {"_": int(time.time() * 1000)}
+        if store:
+            params.update({"WStore": store, "WDate": "", "WFileType": ""})
+        r = self.s.get(self.base + "MainIO_Hok.aspx", params=params,
                        headers={"Referer": self.base + "Main.aspx"}, timeout=TIMEOUT)
         r.raise_for_status()
         try:
@@ -78,11 +92,14 @@ class Bina:
         out = []
         for row in rows:
             name = row.get("FileNm") or row.get("FileName") or ""
-            m = FILE_RE.search(name)
-            if m:
-                out.append({"name": name, "kind": m.group(1), "chain": m.group(2),
-                            "store": m.group(3), "ts": m.group(4)})
-        log(f"[bina] {len(out)} files listed")
+            f = parse_name(name)
+            if f:
+                out.append(f)
+                sname = re.sub(r"^\d+\s*", "", (row.get("Store") or "").strip())
+                if sname:
+                    self.store_names.setdefault(f["store"], sname)
+        kinds = sorted({f["kind"] for f in out})
+        log(f"[bina] {len(out)} files listed (rows={len(rows)}, kinds={kinds}, stores={len(self.store_names)})")
         if not out:
             log(f"[bina] DEBUG status={r.status_code} ct={r.headers.get('content-type')} rows={len(rows) if isinstance(rows, list) else type(rows).__name__}")
             log("[bina] DEBUG body:", r.text[:800])
@@ -147,12 +164,11 @@ class Cerberus:
             rows = []
         out = []
         for row in rows:
-            name = row.get("fname") or row.get("name") or ""
-            m = FILE_RE.search(name)
-            if m:
-                out.append({"name": name, "kind": m.group(1), "chain": m.group(2),
-                            "store": m.group(3), "ts": m.group(4)})
-        log(f"[cerberus:{self.username}] {len(out)} files listed")
+            f = parse_name(row.get("fname") or row.get("name") or "")
+            if f:
+                out.append(f)
+        kinds = sorted({f["kind"] for f in out})
+        log(f"[cerberus:{self.username}] {len(out)} files listed (rows={len(rows)}, kinds={kinds})")
         if not out:
             log(f"[cerberus] DEBUG status={r.status_code} ct={r.headers.get('content-type')} rows={len(rows)}")
             log("[cerberus] DEBUG body:", r.text[:800])
@@ -223,9 +239,10 @@ def main() -> int:
                 stores_out[key] = {"label": label, "stores": parse_stores(portal.download(sf["name"]))}
                 log(f"[{key}] {len(stores_out[key]['stores'])} branches")
             else:
-                ids = sorted({f["store"] for f in files if f["kind"].lower() == "pricefull"})
-                stores_out[key] = {"label": label, "stores": [{"id": i, "name": f"סניף {i}", "address": "", "city": ""} for i in ids]}
-                log(f"[{key}] no Stores file, {len(ids)} branch ids from PriceFull names")
+                names = getattr(portal, "store_names", {})
+                ids = sorted(set(names) | {f["store"] for f in files if f["kind"].lower() in ("pricefull", "price")})
+                stores_out[key] = {"label": label, "stores": [{"id": i, "name": names.get(i, f"סניף {i}"), "address": "", "city": ""} for i in ids]}
+                log(f"[{key}] no Stores file, {len(ids)} branches from the file list")
 
             store_id = cfg.get("store_id", "")
             store_id = store_id.zfill(3) if store_id else ""
@@ -233,6 +250,9 @@ def main() -> int:
                 log(f"[{key}] store_id not configured - skipping prices")
                 continue
             pf = newest(files, "PriceFull", store_id)
+            if not pf and isinstance(portal, Bina):
+                files = portal.list_files(store_id)
+                pf = newest(files, "PriceFull", store_id)
             if not pf:
                 raise RuntimeError(f"no PriceFull file for store {store_id}")
             items = parse_prices(portal.download(pf["name"]))
