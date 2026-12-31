@@ -35,10 +35,10 @@
 2. **סניפים**: Actions → `prices` → Run workflow. הריצה כותבת `data/stores.json`. מצאו בו את הסניפים
    שלכם, כתבו את המספר התלת-ספרתי ב-`branches.json` (`store_id`), commit, והריצו שוב. עכשיו יש `data/prices.json`.
 3. **APK**: Actions → `build-apk` → Run workflow. הורדה מהטלפון:
-   `https://github.com/<user>/<repo>/releases/latest/download/super-list.apk`
+   `https://github.com/ize1020/super-list/releases/latest/download/super-list.apk`
    (אשרו לדפדפן "התקנה ממקור לא ידוע").
 4. **באפליקציה** (בכל טלפון): כתובת ה-Firebase, קוד בית (הראשון יוצר, השני מקליד את אותו קוד),
-   כתובת `prices.json` (`https://raw.githubusercontent.com/<user>/<repo>/main/data/prices.json`), והשם שלכם.
+   כתובת `prices.json` (`https://raw.githubusercontent.com/ize1020/super-list/main/data/prices.json`), והשם שלכם.
 
 ## שימוש
 

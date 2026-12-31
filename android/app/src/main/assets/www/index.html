@@ -99,7 +99,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
 <script>
 // ---- settings -----------------------------------------------------------
-const DEFAULT_PRICES_URL = "__PRICES_URL__";
+const DEFAULT_PRICES_URL = "https://raw.githubusercontent.com/ize1020/super-list/main/data/prices.json";
 const S = {
   get()  { try { return JSON.parse(localStorage.getItem("settings") || "null"); } catch (e) { return null; } },
   set(v) { localStorage.setItem("settings", JSON.stringify(v)); },
