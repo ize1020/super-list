@@ -100,6 +100,7 @@
 <script>
 // ---- settings -----------------------------------------------------------
 const DEFAULT_PRICES_URL = "https://raw.githubusercontent.com/ize1020/super-list/main/data/prices.json";
+const DEFAULT_DB_URL = "https://edri-988b7-default-rtdb.europe-west1.firebasedatabase.app";
 const S = {
   get()  { try { return JSON.parse(localStorage.getItem("settings") || "null"); } catch (e) { return null; } },
   set(v) { localStorage.setItem("settings", JSON.stringify(v)); },
@@ -114,7 +115,7 @@ let db = null, ref = null, items = {}, prices = null, byCode = new Map();
 
 function showSetup(cancelable) {
   const s = settings || {};
-  $("sDb").value = s.db || ""; $("sCode").value = s.code || genCode();
+  $("sDb").value = s.db || DEFAULT_DB_URL; $("sCode").value = s.code || genCode();
   $("sPrices").value = s.prices || DEFAULT_PRICES_URL; $("sName").value = s.name || "";
   $("btnCancel").style.display = cancelable ? "" : "none"; $("sErr").textContent = "";
   $("setup").style.display = "";
