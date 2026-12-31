@@ -77,8 +77,23 @@ class Bina:
         self.s.headers["User-Agent"] = UA
         self.store_names: dict[str, str] = {}
 
+    def read_store_select(self):
+        """The main page carries a <select> with every branch; the JSON list is capped at 1000 files."""
+        html = self.s.get(self.base + "Main.aspx", timeout=TIMEOUT).text
+        selects = re.findall(r'<select[^>]*(?:id|name)="([^"]*)"[^>]*>(.*?)</select>', html, re.S | re.I)
+        log("[bina] DEBUG selects on Main.aspx:", [sid for sid, _ in selects])
+        for sid, body in selects:
+            if "store" not in sid.lower() and "snif" not in sid.lower():
+                continue
+            for val, name in re.findall(r'<option[^>]*value="([^"]*)"[^>]*>(.*?)</option>', body, re.S | re.I):
+                val = val.strip(); name = re.sub(r"\s+", " ", re.sub(r"^\d+\s*", "", name)).strip()
+                if val.isdigit() and name:
+                    self.store_names.setdefault(val.zfill(3), name)
+        log(f"[bina] {len(self.store_names)} branches from the page select")
+
     def list_files(self, store: str = "") -> list[dict]:
-        self.s.get(self.base + "Main.aspx", timeout=TIMEOUT)
+        if not self.store_names:
+            self.read_store_select()
         params = {"_": int(time.time() * 1000)}
         if store:
             params.update({"WStore": store, "WDate": "", "WFileType": ""})
